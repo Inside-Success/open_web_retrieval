@@ -85,3 +85,38 @@ def test_domain_scoping_unsupported() -> None:
     from open_web_retrieval.exceptions import CapabilityNotSupportedError
     with pytest.raises(CapabilityNotSupportedError):
         adapter.search(SearchQuery(query="q", providers=("x",), domains_allow=["example.com"]))
+
+
+def test_blipbird_routes_only_environment_credentials(monkeypatch) -> None:
+    monkeypatch.setenv("OWR_X_PROVIDER", "blipbird")
+    monkeypatch.setenv("BLIPBIRD_API_KEY", "new")
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "old")
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.host, request.headers["X-API-Key"]))
+        assert request.url.path == "/twitter/tweet/advanced_search"
+        assert dict(request.url.params) == {"query": "news", "queryType": "Latest"}
+        return httpx.Response(200, json={"tweets": [{"url": "https://x.com/a/status/1", "text": "one"}]})
+
+    query = SearchQuery(query="news", providers=("x",))
+    assert _adapter(handler, None).search(query)[0].title == "one"
+    _adapter(handler, "explicit").search(query)
+    monkeypatch.delenv("OWR_X_PROVIDER")
+    _adapter(handler, None).search(query)
+    assert seen == [("api.blipbird.com", "new"), ("api.twitterapi.io", "explicit"), ("api.twitterapi.io", "old")]
+
+
+def test_blipbird_does_not_borrow_a_legacy_key_or_retry_on_auth_failure(monkeypatch) -> None:
+    monkeypatch.setenv("OWR_X_PROVIDER", "blipbird")
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "old")
+    monkeypatch.delenv("BLIPBIRD_API_KEY", raising=False)
+    requests = []
+    query = SearchQuery(query="news", providers=("x",))
+    for key in (None, "invalid"):
+        if key:
+            monkeypatch.setenv("BLIPBIRD_API_KEY", key)
+        adapter = _adapter(lambda req: requests.append(req) or httpx.Response(401), None)
+        with pytest.raises(ProviderUnavailableError, match="BLIPBIRD_API_KEY"):
+            adapter.search(query)
+        assert len(requests) == int(key is not None)
