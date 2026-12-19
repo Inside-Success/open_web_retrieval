@@ -81,6 +81,16 @@ public PyPI distribution named `llm-client`; it is an unrelated project.
 Generic tests skip that private integration when the approved checkout is not
 available.
 
+## X search
+
+For the synchronous client's `x` adapter, set `OWR_X_PROVIDER=blipbird` and
+`BLIPBIRD_API_KEY` before constructing the client to use Blipbird advanced
+search. This is a paid, single-page request. The provider can return more
+posts than `top_k`, which is applied locally. No second provider is tried.
+Unset the selector to restore the original routing (TwitterAPI.io shut down
+on 2026-12-19). Passing `api_key` directly to `XSearchAdapter` always selects
+the original host, even when the environment selects Blipbird.
+
 ## Quickstart
 
 ```python

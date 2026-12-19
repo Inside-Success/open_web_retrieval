@@ -1,4 +1,4 @@
-"""X (Twitter) search via the twitterapi.io direct provider.
+"""X (Twitter) search via compatible advanced search endpoints.
 
 Added 2026-09-03: X/Twitter had zero coverage from any existing adapter here
 (brave/searxng/tavily/exa all reach it badly or not at all -- 0 of 439 real
@@ -26,20 +26,14 @@ from open_web_retrieval.exceptions import (
 )
 from open_web_retrieval.models import SearchHit, SearchQuery
 
-_SEARCH_URL = "https://api.twitterapi.io/twitter/tweet/advanced_search"
+_SEARCH_PATH = "/twitter/tweet/advanced_search"
 
 
 class XSearchAdapter(SearchAdapter):
-    """Search X/Twitter posts using the twitterapi.io direct provider.
+    """Search X posts. Explicit legacy credentials always stay on their original host.
 
-    twitterapi.io is a pay-as-you-go direct reseller, not X's own developer
-    API -- no documented uptime SLA. Cost: $0.15/1k tweets (no markup). A
-    RapidAPI-backed fallback backend exists in Brian's personal
-    ``mcp-servers/social-media`` server for outage/reliability contingency;
-    this adapter deliberately supports only the primary backend to keep the
-    contract small, matching this repo's "avoid speculative abstractions"
-    principle -- add a fallback here only if a real reliability problem is
-    observed, not preemptively.
+    Set ``OWR_X_PROVIDER=blipbird`` and ``BLIPBIRD_API_KEY`` for the
+    environment-configured client. Never switch paid providers on error.
     """
 
     provider_name = "x"
@@ -53,7 +47,11 @@ class XSearchAdapter(SearchAdapter):
     ) -> None:
         """Resolve the API key from env only when not explicitly provided."""
 
-        self.api_key = os.environ.get("TWITTERAPI_IO_API_KEY", "") if api_key is None else api_key
+        use_blipbird = api_key is None and os.environ.get("OWR_X_PROVIDER") == "blipbird"
+        self._key_name = "BLIPBIRD_API_KEY" if use_blipbird else "TWITTERAPI_IO_API_KEY"
+        host = "https://api.blipbird.com" if use_blipbird else "https://api.twitterapi.io"
+        self._search_url = host + _SEARCH_PATH
+        self.api_key = os.environ.get(self._key_name, "").strip() if api_key is None else api_key
         self.client = client or httpx.Client(timeout=timeout_seconds, follow_redirects=True)
         self._owns_client = client is None
         self._provider_throttle = request_throttle
@@ -67,7 +65,7 @@ class XSearchAdapter(SearchAdapter):
             raise CapabilityNotSupportedError("X does not support domain scoping", context={"provider": "x"})
         if not self.api_key:
             raise ProviderUnavailableError(
-                "X credentials incomplete: TWITTERAPI_IO_API_KEY not set",
+                f"X credentials incomplete: {self._key_name} not set",
                 context={"provider": self.provider_name},
             )
         q = query.query.strip()
@@ -81,7 +79,8 @@ class XSearchAdapter(SearchAdapter):
         try:
             with self.paced():
                 response = self.client.get(
-                    _SEARCH_URL,
+                    self._search_url,
+                    follow_redirects=False,
                     params=params,
                     headers={"X-API-Key": self.api_key},
                 )
@@ -89,7 +88,7 @@ class XSearchAdapter(SearchAdapter):
             raise OpenWebRetrievalError("X request failed", context={"provider": "x", "query": query.query}) from exc
         if response.status_code == 401:
             raise ProviderUnavailableError(
-                "X rejected the API key (check TWITTERAPI_IO_API_KEY)",
+                f"X rejected the API key (check {self._key_name})",
                 context={"provider": "x", "status": 401},
             )
         if response.status_code != 200:
